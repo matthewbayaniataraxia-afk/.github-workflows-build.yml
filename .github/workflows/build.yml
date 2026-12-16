@@ -1,4 +1,4 @@
-name: Build APK
+name: Build APK V8
 
 on:
   workflow_dispatch:
@@ -8,7 +8,7 @@ on:
 jobs:
   build:
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 40
 
     env:
       ANDROID_HOME: /usr/local/lib/android/sdk
@@ -21,10 +21,10 @@ jobs:
       - name: Find and extract ZIP
         shell: bash
         run: |
-          ZIP_FILE=$(find . -type f -iname "*.zip" -not -path "./.git/*" -print -quit)
+          ZIP_FILE=$(find . -maxdepth 1 -type f -iname "*.zip" -print -quit)
 
           if [ -z "$ZIP_FILE" ]; then
-            echo "ERROR: ZIP not found"
+            echo "ERROR: Source ZIP not found"
             exit 1
           fi
 
@@ -41,7 +41,7 @@ jobs:
           echo "PROJECT_DIR=$(dirname "$PROJECT")" >> "$GITHUB_ENV"
 
       - name: Set up Java 17
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '17'
@@ -55,26 +55,44 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
-          cache-disabled: true
+          cache-disabled: false
+          cache-read-only: false
+
+      - name: Check Maven Central
+        shell: bash
+        run: |
+          curl -fL \
+            --retry 3 \
+            --retry-delay 5 \
+            --connect-timeout 30 \
+            --max-time 60 \
+            "https://repo.maven.apache.org/maven2/org/jetbrains/kotlin/kotlin-stdlib-jdk8/1.9.20/kotlin-stdlib-jdk8-1.9.20.pom" \
+            -o /tmp/kotlin-check.pom \
+            || echo "::warning::Maven Central connectivity check failed"
 
       - name: Build APK
         shell: bash
         run: |
           cd "$PROJECT_DIR"
+
           echo "sdk.dir=$ANDROID_HOME" > local.properties
 
           for attempt in 1 2 3; do
+            echo "Build attempt $attempt of 3"
+
             if gradle assembleDebug \
               -Pandroid.useAndroidX=true \
               -Dorg.gradle.internal.http.connectionTimeout=120000 \
               -Dorg.gradle.internal.http.socketTimeout=120000 \
               --no-daemon \
-              --stacktrace; then
+              --stacktrace \
+              --info; then
+              echo "Build successful"
               exit 0
             fi
 
             if [ "$attempt" -lt 3 ]; then
-              sleep 20
+              sleep 30
             fi
           done
 
@@ -92,27 +110,27 @@ jobs:
 
           unzip -t "$APK"
 
-          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose "$APK"
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs "$APK"
 
           mkdir -p release
 
-          cp "$APK" release/PumpFunAssistant-V5.apk
+          cp "$APK" release/PumpFunAssistant-V8.apk
 
-          sha256sum release/PumpFunAssistant-V5.apk
+          sha256sum release/PumpFunAssistant-V8.apk
 
           ls -lh release/
 
       - name: Upload direct APK
         uses: actions/upload-artifact@v7
         with:
-          path: release/PumpFunAssistant-V5.apk
+          path: release/PumpFunAssistant-V8.apk
           archive: false
           if-no-files-found: error
 
       - name: Upload backup ZIP
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
-          name: PumpFunAssistant-V5-Backup
-          path: release/PumpFunAssistant-V5.apk
+          name: PumpFunAssistant-V8-Backup
+          path: release/PumpFunAssistant-V8.apk
           compression-level: 0
           if-no-files-found: error
