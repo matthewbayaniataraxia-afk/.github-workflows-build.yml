@@ -28,6 +28,7 @@ jobs:
             exit 1
           fi
 
+          unzip -t "$ZIP_FILE"
           unzip -o "$ZIP_FILE" -d extracted
 
           PROJECT=$(find extracted -type f -name "settings.gradle" -print -quit)
@@ -56,39 +57,62 @@ jobs:
           gradle-version: '8.9'
           cache-disabled: true
 
-      - name: Build APK with automatic retry
+      - name: Build APK
         shell: bash
         run: |
           cd "$PROJECT_DIR"
-
           echo "sdk.dir=$ANDROID_HOME" > local.properties
 
           for attempt in 1 2 3; do
-            echo "Build attempt $attempt of 3"
-
             if gradle assembleDebug \
               -Pandroid.useAndroidX=true \
               -Dorg.gradle.internal.http.connectionTimeout=120000 \
               -Dorg.gradle.internal.http.socketTimeout=120000 \
-              --refresh-dependencies \
               --no-daemon \
               --stacktrace; then
-              echo "APK build successful"
               exit 0
             fi
 
             if [ "$attempt" -lt 3 ]; then
-              echo "Build failed. Retrying in 20 seconds..."
               sleep 20
             fi
           done
 
-          echo "Build failed after 3 attempts"
           exit 1
 
-      - name: Upload APK
+      - name: Verify and prepare APK
+        shell: bash
+        run: |
+          APK=$(find "$PROJECT_DIR/app/build/outputs/apk/debug" -name "*.apk" -print -quit)
+
+          if [ -z "$APK" ]; then
+            echo "ERROR: APK not found"
+            exit 1
+          fi
+
+          unzip -t "$APK"
+
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose "$APK"
+
+          mkdir -p release
+
+          cp "$APK" release/PumpFunAssistant-V5.apk
+
+          sha256sum release/PumpFunAssistant-V5.apk
+
+          ls -lh release/
+
+      - name: Upload direct APK
+        uses: actions/upload-artifact@v7
+        with:
+          path: release/PumpFunAssistant-V5.apk
+          archive: false
+          if-no-files-found: error
+
+      - name: Upload backup ZIP
         uses: actions/upload-artifact@v4
         with:
-          name: PumpFunAssistant-V5-APK
-          path: extracted/**/build/outputs/apk/debug/*.apk
+          name: PumpFunAssistant-V5-Backup
+          path: release/PumpFunAssistant-V5.apk
+          compression-level: 0
           if-no-files-found: error
