@@ -13,8 +13,29 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Extract ZIP
-        run: unzip -o PumpFunAssistant-source.zip
+      - name: Find and extract ZIP
+        shell: bash
+        run: |
+          echo "Searching for ZIP file..."
+          ls -la
+          ZIP_FILE=$(find . -type f -iname "*.zip" -not -path "./.git/*" -print -quit)
+
+          if [ -z "$ZIP_FILE" ]; then
+            echo "ERROR: No ZIP file found."
+            exit 1
+          fi
+
+          echo "Found: $ZIP_FILE"
+          unzip -o "$ZIP_FILE" -d extracted
+
+          PROJECT=$(find extracted -type f -name "settings.gradle" -print -quit)
+
+          if [ -z "$PROJECT" ]; then
+            echo "ERROR: Android project not found."
+            exit 1
+          fi
+
+          echo "PROJECT_DIR=$(dirname "$PROJECT")" >> "$GITHUB_ENV"
 
       - name: Set up Java
         uses: actions/setup-java@v4
@@ -34,11 +55,13 @@ jobs:
           gradle-version: '8.9'
 
       - name: Build APK
-        working-directory: PumpFunAssistant
-        run: gradle assembleDebug --stacktrace
+        run: |
+          cd "$PROJECT_DIR"
+          gradle assembleDebug --stacktrace
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: PumpFunAssistant-APK
-          path: PumpFunAssistant/app/build/outputs/apk/debug/*.apk
+          path: extracted/**/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
